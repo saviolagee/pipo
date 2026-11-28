@@ -106,6 +106,29 @@ export function getConfig(pipoId: number): StoreConfig | null {
   return { itemId: def.id, name: p.name, fields: def.fields, values, secretsSet: secretNames(p.slug) };
 }
 
+/** A configuração atual em texto (sem segredos), para o prompt do Pipo. null se ele não veio da loja. */
+export function configText(pipoId: number): string | null {
+  const def = storeItemOf(pipoId);
+  const cfg = def ? getConfig(pipoId) : null;
+  if (!def || !cfg) return null;
+  const lines = def.fields.filter((f) => f.kind !== 'secret').map((f) => `- ${f.key} (${f.label}): ${cfg.values[f.key] || '(vazio)'}`);
+  const secrets = def.fields.filter((f) => f.kind === 'secret').map((f) => `${f.label}: ${cfg.secretsSet.includes(f.key) ? 'guardada' : 'falta (o usuário preenche em Configurar)'}`);
+  return [`Sua configuração (Pipo da loja "${def.name}"):`, ...lines, ...secrets.map((s) => `- ${s}`), `Dá para mudar só numa execução (adjustments do run_me): ${def.adjustable.join(', ')}.`].join('\n');
+}
+
+/** Ajustes de uma execução: só os campos permitidos do item da loja. */
+export function adjustmentsFor(pipoId: number, raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const def = storeItemOf(pipoId);
+  if (!def) throw new Error('Ajustes só valem para Pipos da loja. Para os outros, use guidance (a orientação da execução).');
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!def.adjustable.includes(k)) throw new Error(`"${k}" não muda numa execução. Dá para ajustar: ${def.adjustable.join(', ')}.`);
+    if (v !== null && v !== undefined && String(v).trim()) out[k] = String(v).trim();
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function saveConfig(pipoId: number, values: Record<string, string>): StoreConfig {
   const def = storeItemOf(pipoId);
   if (!def) throw new Error('Este Pipo não veio da loja.');

@@ -13,7 +13,7 @@ import { useChat } from '../store/chat';
 import { usePipos } from '../store/pipos';
 import { useUi } from '../store/ui';
 import { StoreScreen } from './Store';
-import { TeamMemory } from './TeamMemory';
+import { ClaudeIdeas, TeamMemory } from './TeamMemory';
 
 const tt = t.team;
 
@@ -278,6 +278,7 @@ export function TeamScreen(): React.JSX.Element {
             </div>
             <LinksMap list={list} edges={edges} />
             <TeamMemory />
+            <ClaudeIdeas />
           </div>
         </>
       )}

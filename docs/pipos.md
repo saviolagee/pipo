@@ -288,15 +288,66 @@ Em **Equipe → Chat geral**, no seletor "Conversando com" do chat ou com `/gera
 equipe inteira numa conversa só:
 
 - O **Pipo branco** modera e responde por padrão, com as ferramentas de sempre (tarefas, agenda, web).
-- Pedido que é o trabalho de um Pipo ("prospecta mais 10") vai para ele: o Pipo **pega a tarefa**,
-  avisa no chat e conta o resultado quando termina.
-- `@nome` ou uma pergunta sobre o trabalho de um Pipo: **ele mesmo responde**, com o nome e a cor dele.
-- **Trabalho em conjunto:** o Pipo branco passa o resultado de um para o outro, ou pede a visão de
-  vários e fecha com uma conclusão.
+  Quando o pedido é de um Pipo, ele passa adiante; quando passa por mais de um, ele encadeia (o
+  resultado de um vira contexto do outro) ou pede a opinião de cada um e fecha com uma conclusão.
+- **Chamar um Pipo:** comece a mensagem com `@nome`. Ela vai direto para ele, que responde com o
+  nome e a cor dele, usando as ferramentas dele. `@prospector roda` e `@prospector ensaia` começam
+  na hora, sem esperar a IA.
 - Execuções agendadas também aparecem ali quando falham ou produzem algo.
 
-Um Pipo recebe o pedido do chat em `{{entrada.pedido}}`, os arquivos em `{{entrada.arquivos}}` e o que
-outro Pipo produziu em `{{entrada.contexto}}`.
+### Como um Pipo entende o pedido
+
+Cada Pipo tem o plano fixo dele, mas lê o pedido antes de agir e escolhe o caminho:
+
+- **O trabalho do plano, com uma variação** ("@prospector só empresas de SP hoje, no máximo 10"): ele
+  roda o plano com o pedido e uma orientação, que chegam a todos os passos de IA. Pipos da loja também
+  mudam campos da configuração só naquela execução (ex.: 10 empresas em vez de 8).
+- **Algo da área dele que não precisa do plano inteiro** (pesquisar, comparar, resumir, escrever um
+  rascunho, explicar um resultado): ele faz na hora, com busca na web e leitura de arquivos, e
+  responde com o resultado.
+- **Uma pergunta sobre o que ele fez**: ele olha as execuções e responde com os números reais.
+- **Fora da área dele**: ele diz quem da equipe faz.
+
+Pedido ambíguo: ele escolhe a interpretação mais provável, faz e diz o que assumiu. Só pergunta antes
+quando errar custaria caro (enviar algo para fora, apagar, gastar).
+
+### Mudar um Pipo pelo chat
+
+Fale com ele (no chat dele ou com `@nome` no chat geral), ou peça ao Pipo branco:
+
+| Você diz | O que acontece |
+| --- | --- |
+| "muda o horário para dias úteis às 10h" | O horário muda na hora (as conexões com outros Pipos ficam). |
+| "aumenta o limite para 30 por dia", "agora procura vagas de controller" | A configuração (Pipos da loja) muda na hora. A senha só se troca em **Configurar**. |
+| "nunca escreva para concorrentes" | Vira uma regra dele. |
+| "escreve os e-mails mais curtos", "tira o passo da planilha", "adiciona um aviso no fim" | Ele lê o plano e propõe uma **versão nova**, mostrada num card para você aprovar. Mudança de estrutura (passo novo, tirado, de script, API ou navegador) é ensaiada sozinha logo depois, e o resultado aparece no chat. |
+| "volta para a versão anterior" | O plano volta (vira uma versão nova igual à antiga). |
+| "fala mais informal", "muda sua cor para rosa", "usa o Opus" | O jeito dele muda na hora. |
+| "pausa" / "volta a rodar" | Pausa ou retoma as execuções agendadas. |
+
+O `/editarpipo` continua existindo para refazer um Pipo do zero.
+
+### Passar uma atividade para um Pipo
+
+Em **Tarefas**, abra a atividade e clique em **Passar para um Pipo**. A mensagem vai para o chat geral
+(`@nome cuida desta atividade: … (atividade #12)`); a atividade aparece "com @nome" na lista. Quando o
+Pipo termina (pelo plano ou fazendo na hora), ele marca a atividade como feita e conta no chat. Também
+dá para pedir no chat: "passa a tarefa de pesquisar fornecedores para o @pesquisador".
+
+Um Pipo recebe o pedido em `{{entrada.pedido}}`, a orientação em `{{entrada.orientacao}}`, os ajustes
+em `{{entrada.ajustes}}`, os arquivos em `{{entrada.arquivos}}` e o que outro Pipo produziu em
+`{{entrada.contexto}}`.
+
+## Ideias pelo seu Claude
+
+Uma vez por dia, se você deixar, o Pipo lê os pedidos que você fez ao Claude Code neste computador (só
+o que você escreveu, nunca as respostas; nem as conversas do próprio Pipo) e sugere no chat geral
+trabalho para a equipe, com um botão para cada ideia: **Passar para @nome**, **Criar Pipo** ou **Ver na
+loja**. Ele também guarda na memória da equipe fatos sobre o seu trabalho que aparecem nesses pedidos
+(o que você faz, os projetos ativos). Texto que parece chave ou senha é apagado antes de qualquer coisa.
+
+Na primeira vez ele pergunta se pode. Depois, liga e desliga em **Equipe → Ideias pelo seu Claude**,
+onde também há **Olhar agora**; no chat, `/sugestoes` ou "olha meu Claude e me dá ideias".
 
 ## Memória da equipe
 
@@ -315,9 +366,10 @@ cancelada.
 
 ## Conversar com um Pipo
 
-Clique em **Conversar** no Pipo. Ele responde com a personalidade dele, consulta o próprio plano e as
-execuções, roda o plano quando você pede e **aprende regras** ("nunca mande e-mail no fim de semana").
-As regras aparecem no detalhe do Pipo, onde dá para editar, apagar ou adicionar à mão.
+Clique em **Conversar** no Pipo. Ele responde com a personalidade dele e age do mesmo jeito que no
+chat geral (veja [Como um Pipo entende o pedido](#como-um-pipo-entende-o-pedido) e [Mudar um Pipo pelo
+chat](#mudar-um-pipo-pelo-chat)). As regras que ele aprende aparecem no detalhe do Pipo, onde dá para
+editar, apagar ou adicionar à mão.
 
 Dá para **mandar arquivos** para qualquer Pipo: arraste um vídeo, imagem ou documento no chat dele e
 diga o que quer ("corta esse vídeo em 3 Reels"). Imagem ele vê na hora. Vídeo ele assiste no seu

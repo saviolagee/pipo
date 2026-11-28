@@ -122,6 +122,21 @@ function TalkingTo(): React.JSX.Element {
   );
 }
 
+/** Exemplos do chat geral: como chamar, pedir e mudar um Pipo (preenchem a caixa, não enviam). */
+function TeamHints({ onPick }: { onPick: (text: string) => void }): React.JSX.Element {
+  const first = usePipos((s) => s.list.find((p) => p.activeVersion));
+  const hints = first ? t.team.teamHints(first.slug) : t.team.teamHintsEmpty;
+  return (
+    <div className="flex flex-wrap items-center gap-[5px] pl-[66px] pt-[4px]">
+      {hints.map((h) => (
+        <button key={h} type="button" onClick={() => onPick(h)} className="rounded-full px-[10px] py-[4px] text-[11.5px] text-fg-2 transition-colors hover:bg-white/[0.1] hover:text-fg" style={{ background: 'var(--bg-card-hover)' }}>
+          {h}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ChatScreen({ mood, accessories, state }: { mood: number; accessories: Accessory[]; state: MascotState }): React.JSX.Element {
   const chat = useChat();
   const cards = useUi((s) => s.cards);
@@ -230,6 +245,15 @@ export function ChatScreen({ mood, accessories, state }: { mood: number; accesso
                   </div>
                 )}
                 <Rich text={m.text} />
+                {!!m.actions?.length && (
+                  <div className="mt-[6px] flex flex-wrap gap-[5px]">
+                    {m.actions.map((a) => (
+                      <button key={a.label} type="button" disabled={chat.busy} onClick={() => void chat.send(a.send)} className="rounded-full px-[10px] py-[4px] text-[11.5px] text-fg transition-colors hover:bg-white/[0.1] disabled:opacity-40" style={{ background: 'var(--bg-card-hover)' }}>
+                        {a.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="mt-[3px] flex h-[16px] items-center gap-[10px] text-[10.5px] text-fg-3">
                   {m.model && <span title={m.model}>{prettyModel(m.model)}</span>}
                   {/* Só respostas do modelo podem ser refeitas (a saudação e os avisos do app não). */}
@@ -243,7 +267,13 @@ export function ChatScreen({ mood, accessories, state }: { mood: number; accesso
             ),
           )}
           {chat.busy && (
-            <div className="max-w-[90%] select-text text-[13px] leading-[1.5] text-fg">
+            <div className="max-w-[90%] select-text text-[13px] leading-[1.5] text-fg" style={chat.speaker ? { borderLeft: `2px solid ${chat.speaker.color}`, paddingLeft: 10 } : undefined}>
+              {chat.speaker && (
+                <div className="mb-[2px] flex items-center gap-[5px] text-[11px] font-medium" style={{ color: chat.speaker.color }}>
+                  <MiniPipo color={chat.speaker.color} state="working" size={12} title={chat.speaker.name} />
+                  {chat.speaker.name}
+                </div>
+              )}
               {chat.streaming ? <Rich text={chat.streaming} /> : <span className="text-fg-3">{chat.tool ? c.usingTool(c.toolNames[chat.tool] ?? chat.tool) : c.thinking}</span>}
               {chat.streaming && chat.tool && <span className="mt-1 block text-[11px] text-fg-3">{c.usingTool(c.toolNames[chat.tool] ?? chat.tool)}</span>}
             </div>
@@ -280,6 +310,7 @@ export function ChatScreen({ mood, accessories, state }: { mood: number; accesso
         </div>
       </div>
 
+      {chat.team && !chat.busy && !text && chat.messages.length <= 3 && <TeamHints onPick={(v) => { setText(v); inputRef.current?.focus(); }} />}
       {chat.draft?.stage === 'start' && !chat.busy && chat.messages.length <= 2 && models.length > 0 && (
         <div className="flex flex-wrap items-center gap-[5px] pl-[66px] pt-[4px]">
           <span className="text-[11px] text-fg-3">{t.team.myModels}:</span>
@@ -337,7 +368,7 @@ export function ChatScreen({ mood, accessories, state }: { mood: number; accesso
             state={chat.busy ? 'thinking' : chat.error ? 'sad' : state === 'happy' ? 'happy' : 'idle'}
             size={48}
             mood={mood}
-            color={chat.owner?.color}
+            color={chat.speaker?.color ?? chat.owner?.color}
             accessories={chat.owner ? pipoAccessoryLayers(chat.owner.accessory) : accessories.filter((a) => a !== 'coffee')}
           />
         </div>

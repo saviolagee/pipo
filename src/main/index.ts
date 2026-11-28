@@ -36,6 +36,7 @@ import { registerPipoChat } from './pipos/pipo-chat';
 import { registerLinks } from './pipos/links';
 import { registerStore } from './store';
 import { registerTeam } from './team';
+import { registerQuickEdit } from './pipos/quick-edit';
 import { registerEvents } from './pipos/events';
 import { openDashboard, registerDashboard } from './dashboard';
 import { registerContextReactions } from './insights/context-reactions';
@@ -128,6 +129,7 @@ app.whenReady().then(() => {
   registerImprove();
   registerLinks();
   registerTeam();
+  registerQuickEdit();
   registerStore();
   registerEvents();
   registerDashboard();

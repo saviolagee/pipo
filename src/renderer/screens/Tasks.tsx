@@ -1,5 +1,7 @@
 import { AnimatePresence, motion, Reorder, useDragControls } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
+import { PIPO_COLORS } from '@shared/pipos';
 import type { Client, ParsedCapture, Task } from '@shared/types';
 import { Button } from '../components/Button';
 import { usePinOnFocus } from '../components/Form';
@@ -7,10 +9,53 @@ import { IconChevron, IconGrip, IconX } from '../components/Icons';
 import { t } from '../i18n/pt-BR';
 import { api, fmtDue, fmtHM } from '../lib/api';
 import { play } from '../sound/sfx';
+import { useChat } from '../store/chat';
 import { useData } from '../store/data';
+import { usePipos } from '../store/pipos';
 import { useUi } from '../store/ui';
 
 const tt = t.tasks;
+
+/** Atividades que estão com um Pipo: {id: @nome}. */
+const useDelegations = create<{ map: Record<string, string>; load: () => void }>((set) => ({
+  map: {},
+  load: () => void api.invoke('team:delegations').then((map) => set({ map })),
+}));
+
+/** Passa a atividade para um Pipo no chat geral: ele faz e marca como feita quando terminar. */
+function PassToPipo({ task }: { task: Task }): React.JSX.Element | null {
+  const team = usePipos((s) => s.list).filter((p) => p.activeVersion);
+  const [open, setOpen] = useState(false);
+  if (!team.length) return null;
+  const pass = async (slug: string): Promise<void> => {
+    setOpen(false);
+    const { conversationId } = await api.invoke('team:chat');
+    useUi.getState().setTab('chat');
+    await useChat.getState().openConversation(conversationId);
+    await useChat.getState().send(t.team.passMsg(slug, task.title, task.notes, task.id));
+  };
+  // As opções aparecem na própria linha (o cartão da atividade corta menus flutuantes).
+  if (!open)
+    return (
+      <Button size="sm" onClick={() => setOpen(true)}>
+        {t.team.passTo}
+      </Button>
+    );
+  return (
+    <span className="flex flex-wrap items-center gap-[5px]">
+      <span className="text-[11px] text-fg-3">{t.team.passToTitle}</span>
+      {team.map((p) => (
+        <button key={p.id} type="button" onClick={() => void pass(p.slug)} className="flex items-center gap-[5px] rounded-full px-[10px] py-[4px] text-[11.5px] text-fg transition-colors hover:bg-white/[0.1]" style={{ background: 'var(--bg-card-hover)' }}>
+          <span className="h-[7px] w-[7px] rounded-[2px]" style={{ background: PIPO_COLORS[p.color] }} />
+          {p.name}
+        </button>
+      ))}
+      <Button size="sm" variant="tertiary" onClick={() => setOpen(false)}>
+        {t.common.cancel}
+      </Button>
+    </span>
+  );
+}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e);
@@ -150,6 +195,7 @@ function TaskDetail({ task }: { task: Task }): React.JSX.Element {
           <Button size="sm" onClick={() => void breakDown()} disabled={busy || !claudeOk} title={claudeOk ? undefined : tt.needsClaude}>
             {tt.breakDown}
           </Button>
+          {task.status !== 'done' && <PassToPipo task={task} />}
           {!task.isToday && (
             <Button size="sm" variant="tertiary" onClick={() => void api.invoke('tasks:update', task.id, { isToday: true })}>
               {tt.moveToday}
@@ -173,6 +219,8 @@ function TaskDetail({ task }: { task: Task }): React.JSX.Element {
 function TaskRow({ task, client, open, onOpen, draggable }: { task: Task; client: Client | undefined; open: boolean; onOpen: () => void; draggable?: boolean }): React.JSX.Element {
   const controls = useDragControls();
   const done = task.status === 'done';
+  const withPipo = useDelegations((s) => s.map[String(task.id)]);
+  const pipoColor = usePipos((s) => s.list.find((p) => p.slug === withPipo)?.color);
   const body = (
     <div className="rounded-[10px] transition-colors hover:bg-white/[0.03]" style={{ background: open ? 'rgba(255,255,255,0.04)' : undefined }}>
       <div className="group/row flex h-[34px] cursor-default items-center gap-[10px] px-[6px]" onClick={onOpen}>
@@ -185,6 +233,11 @@ function TaskRow({ task, client, open, onOpen, draggable }: { task: Task; client
         <span className={`min-w-0 flex-1 truncate text-[13px] ${done ? 'text-fg-3 line-through' : 'text-fg'}`}>
           {task.title}
         </span>
+        {withPipo && !done && (
+          <span className="shrink-0 text-[10.5px] font-medium" style={{ color: pipoColor ? PIPO_COLORS[pipoColor] : 'var(--text-secondary)' }}>
+            {t.team.withPipo(withPipo)}
+          </span>
+        )}
         <Meta task={task} client={client} />
       </div>
       <AnimatePresence initial={false}>{open && <TaskDetail task={task} />}</AnimatePresence>
@@ -269,6 +322,11 @@ export function TasksScreen({ focusTaskId }: { focusTaskId?: number | null }): R
   const [open, setOpen] = useState<number | null>(focusTaskId ?? null);
   const [doneOpen, setDoneOpen] = useState(false);
   const [order, setOrder] = useState<Task[]>([]);
+  // Atividades que estão com um Pipo (muda quando ele pega ou termina).
+  useEffect(() => {
+    useDelegations.getState().load();
+    return api.on('tasks:changed', () => useDelegations.getState().load());
+  }, []);
 
   const now = new Date();
   const endToday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();

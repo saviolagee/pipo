@@ -32,8 +32,19 @@ const text = (v) => String(v ?? '').trim();
 const lower = (v) => text(v).toLowerCase();
 const plain = (s) => text(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
+/** O que o usuário pediu para esta execução (PIPO_INPUT): pedido, orientação e ajustes. */
+function input() {
+  const i = process.env.PIPO_INPUT ? readJson(process.env.PIPO_INPUT, null) : null;
+  return i && typeof i === 'object' ? i : {};
+}
+
+const ADJUSTABLE = ['busca', 'decisores', 'oferta', 'leadsPorRodada', 'limiteDia'];
+
 function config() {
-  const c = readJson(file('config.json'), {});
+  const saved = readJson(file('config.json'), {});
+  const adj = input().ajustes || {};
+  // Ajuste de uma execução vale só nela; a configuração salva não muda.
+  const c = { ...saved, ...Object.fromEntries(ADJUSTABLE.filter((k) => adj[k] !== undefined && String(adj[k]).trim() !== '').map((k) => [k, adj[k]])) };
   return {
     busca: text(c.busca),
     decisores: text(c.decisores) || 'CEO, fundador, sócio ou o diretor da área',
@@ -194,4 +205,4 @@ function main(fn) {
     });
 }
 
-module.exports = { DATA, DRY, REPLIED, file, readJson, writeJson, int, text, lower, plain, config, missing, account, context, stepOut, loadBase, saveBase, loadVariants, saveVariants, loadSuppressed, suppress, today, sentToday, variantStats, totals, domainOf, out, main };
+module.exports = { DATA, DRY, REPLIED, file, readJson, writeJson, int, text, lower, plain, input, config, missing, account, context, stepOut, loadBase, saveBase, loadVariants, saveVariants, loadSuppressed, suppress, today, sentToday, variantStats, totals, domainOf, out, main };

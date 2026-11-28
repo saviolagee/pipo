@@ -49,7 +49,12 @@ logado com a sua assinatura** — sem chave de API.
   lê as respostas e testa assuntos e textos até achar os que mais respondem.
 - **Chat geral da equipe:** uma conversa com todos os Pipos. Você pede, o Pipo certo pega a tarefa e
   avisa quando termina; chame um com `@nome` e ele responde com a cor dele; eles trabalham em conjunto
-  quando o pedido passa por mais de um.
+  quando o pedido passa por mais de um. Cada Pipo tem um plano fixo, mas entende o pedido: roda o plano
+  adaptado ("só empresas de SP hoje"), faz na hora o que não precisa do plano, ou muda a si mesmo pelo
+  chat (horário, configuração, regras, passos do plano com um card para aprovar).
+- **Atividades para os Pipos:** em Tarefas, "Passar para um Pipo"; ele faz e marca como feita.
+- **Ideias pelo seu Claude:** se você deixar, uma vez por dia o Pipo lê os seus pedidos ao Claude Code
+  (só o que você escreveu, neste computador) e sugere no chat geral trabalho para a equipe.
 - **Memória da equipe:** o que um Pipo aprende sobre você e o negócio, todos passam a saber. Dá para
   ver e apagar cada fato na Equipe.
 - **Excluir Pipos:** lixeira no cartão e no detalhe do Pipo, `/excluirpipo nome` ou pedindo no chat,

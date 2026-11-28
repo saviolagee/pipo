@@ -1,5 +1,6 @@
 // Orquestra as conversas com o agente: provedor, prompt de sistema, contexto MCP, streaming e persistência.
 import type { TokenUsage } from '@shared/pipos';
+import type { MessageAuthor } from '@shared/team';
 import type { AgentEffort, AgentEvent, AgentModel, Task } from '@shared/types';
 import { BUILDER_AGENT } from '@shared/models';
 import { parseCapture } from '@shared/parse-capture';
@@ -60,13 +61,19 @@ export const promptHooks: {
   team: (() => string) | null;
   /** Entra no prompt do Pipo branco em todo chat (ex.: a memória da equipe). */
   extra: (() => string) | null;
+  /** O que um Pipo colorido precisa saber quando fala no chat geral (somado ao prompt dele). */
+  pipoTeam: (() => string) | null;
   /** Descobre o modo de uma conversa (rascunho aberto → construtor; conversa de um Pipo → pipo; chat geral → team). */
   modeFor: ((conversationId: number) => { mode: 'builder' | 'pipo' | 'team'; draftId?: number; pipoId?: number } | null) | null;
-} = { builder: null, pipo: null, team: null, extra: null, modeFor: null };
+  /** Chat geral: a mensagem é para um Pipo colorido ("@prospector …")? Então ele mesmo responde, com as ferramentas dele. */
+  speaker: ((conversationId: number, text: string) => { pipoId: number; author: MessageAuthor; prompt: string; taskId: number | null } | null) | null;
+  /** Chat geral: respostas que não precisam do modelo ("@prospector roda"). true = já respondeu. */
+  quick: ((conversationId: number, text: string) => Promise<boolean>) | null;
+} = { builder: null, pipo: null, team: null, extra: null, pipoTeam: null, modeFor: null, speaker: null, quick: null };
 
 function systemPrompt(mode: ToolCtx['mode'], ctx?: ToolCtx): string {
   if (mode === 'builder' && ctx?.draftId && promptHooks.builder) return promptHooks.builder(ctx.draftId);
-  if (mode === 'pipo' && ctx?.pipoId && promptHooks.pipo) return promptHooks.pipo(ctx.pipoId);
+  if (mode === 'pipo' && ctx?.pipoId && promptHooks.pipo) return [promptHooks.pipo(ctx.pipoId), ctx.origin === 'team' ? promptHooks.pipoTeam?.() : null].filter(Boolean).join('\n');
   const base = buildSystemPrompt({
     profile: getProfile(),
     clients: listClients(),
@@ -86,6 +93,8 @@ async function run(opts: {
   mode: ToolCtx['mode'];
   draftId?: number;
   pipoId?: number;
+  origin?: 'team' | null;
+  taskId?: number | null;
   sessionId: string | null;
   signal: AbortSignal;
   onEvent: (e: ProviderEvent) => void;
@@ -94,7 +103,7 @@ async function run(opts: {
   effort?: AgentEffort;
 }): Promise<ProviderEvent & ({ type: 'done' } | { type: 'error' })> {
   const agent = getSettings().agent;
-  const ctx: ToolCtx = { mode: opts.mode, conversationId: opts.conversationId, draftId: opts.draftId ?? null, pipoId: opts.pipoId ?? null };
+  const ctx: ToolCtx = { mode: opts.mode, conversationId: opts.conversationId, draftId: opts.draftId ?? null, pipoId: opts.pipoId ?? null, origin: opts.origin ?? null, taskId: opts.taskId ?? null };
   const ctxId = openContext(ctx);
   contextsById.set(ctxId, ctx);
   let last: (ProviderEvent & ({ type: 'done' } | { type: 'error' })) | null = null;
@@ -139,7 +148,10 @@ export async function sendMessage(opts: { conversationId: number | null; text: s
   running.get(conv.id)?.abort();
   running.set(conv.id, ac);
   const send = (e: AgentEvent): void => emit('agent:event', e);
-  send({ type: 'start', conversationId: conv.id });
+  const special = promptHooks.modeFor?.(conv.id) ?? null;
+  // Chat geral: "@prospector …" é respondido pelo próprio Prospector, com as ferramentas dele.
+  const speaker = special?.mode === 'team' && !opts.thinkMore ? (promptHooks.speaker?.(conv.id, opts.text) ?? null) : null;
+  send({ type: 'start', conversationId: conv.id, author: speaker?.author ?? null });
 
   if (!agentAvailable()) {
     const msg = 'O Claude não está disponível. Confira em Configurações → Integrações.';
@@ -151,18 +163,25 @@ export async function sendMessage(opts: { conversationId: number | null; text: s
   void (async () => {
     let text = '';
     let model: string | null = null;
-    const special = promptHooks.modeFor?.(conv.id) ?? null;
+    if (special?.mode === 'team' && !opts.thinkMore && !atts.length && (await promptHooks.quick?.(conv.id, opts.text))) {
+      running.delete(conv.id);
+      send({ type: 'done', conversationId: conv.id, text: '', model: null });
+      return;
+    }
     // Vídeo anexado: espera o Pipo terminar de assistir (quadros e fala) antes de mandar ao modelo.
     const files = opts.thinkMore ? '' : await attachmentsPrompt(getAttachments(atts), () => send({ type: 'tool', conversationId: conv.id, name: 'watch_video' }));
     if (ac.signal.aborted) return;
     const result = await run({
       conversationId: conv.id,
-      prompt: opts.thinkMore ? THINK_MORE_PROMPT : opts.text + files,
-      mode: special?.mode ?? 'chat',
+      prompt: opts.thinkMore ? THINK_MORE_PROMPT : speaker ? speaker.prompt + files : opts.text + files,
+      mode: speaker ? 'pipo' : (special?.mode ?? 'chat'),
       draftId: special?.draftId,
-      pipoId: special?.pipoId,
+      pipoId: speaker?.pipoId ?? special?.pipoId,
+      origin: special?.mode === 'team' ? 'team' : null,
+      taskId: speaker?.taskId ?? null,
       // Lida de novo: o chat geral recomeça a sessão a cada dia (o contexto vai no prompt).
-      sessionId: getConversation(conv.id)?.claudeSessionId ?? null,
+      // O Pipo colorido fala sem sessão: a conversa recente vai no prompt dele.
+      sessionId: speaker ? null : (getConversation(conv.id)?.claudeSessionId ?? null),
       signal: ac.signal,
       ...(opts.thinkMore ? { model: 'opus' as const, effort: 'high' as const } : special?.mode === 'builder' ? BUILDER_AGENT : {}),
       onEvent: (e) => {
@@ -180,8 +199,8 @@ export async function sendMessage(opts: { conversationId: number | null; text: s
     running.delete(conv.id);
     if (result.type === 'done') {
       const finalText = text || result.text;
-      if (result.sessionId) setConversationSession(conv.id, result.sessionId);
-      if (finalText.trim()) addMessage(conv.id, 'assistant', finalText.trim(), [], model);
+      if (result.sessionId && !speaker) setConversationSession(conv.id, result.sessionId);
+      if (finalText.trim()) addMessage(conv.id, 'assistant', finalText.trim(), [], model, { author: speaker?.author ?? null });
       send({ type: 'done', conversationId: conv.id, text: finalText, model });
     } else {
       if (ac.signal.aborted) return;
@@ -189,6 +208,33 @@ export async function sendMessage(opts: { conversationId: number | null; text: s
     }
   })();
   return { conversationId: conv.id };
+}
+
+/**
+ * Um Pipo colorido age com as ferramentas dele (rodar o plano, editar, pesquisar, guardar regras)
+ * fora do chat dele: o Pipo branco passa um pedido no chat geral, por exemplo. Devolve a resposta final.
+ */
+export async function pipoTurn(o: { pipoId: number; prompt: string; conversationId: number | null; origin?: 'team' | null; taskId?: number | null; signal: AbortSignal }): Promise<{ text: string; model: string | null }> {
+  if (!agentAvailable()) throw new Error('O Claude não está disponível. Confira em Configurações → Integrações.');
+  let text = '';
+  let model: string | null = null;
+  const r = await run({
+    conversationId: o.conversationId,
+    prompt: o.prompt,
+    mode: 'pipo',
+    pipoId: o.pipoId,
+    origin: o.origin ?? null,
+    taskId: o.taskId ?? null,
+    sessionId: null,
+    signal: o.signal,
+    onEvent: (e) => {
+      if (e.type === 'model') model = e.model;
+      else if (e.type === 'delta') text += e.text;
+      else if (e.type === 'tool') text = '';
+    },
+  });
+  if (r.type === 'error') throw new Error(r.message);
+  return { text: (text || r.text).trim(), model };
 }
 
 /**

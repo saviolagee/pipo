@@ -18,6 +18,21 @@ export interface MessageAuthor {
   accessory: PipoAccessory;
 }
 
+/** Botão embaixo de uma mensagem: manda o texto no chat (ex.: "@prospector …" ou "/criarpipo …"). */
+export interface MessageAction {
+  label: string;
+  send: string;
+}
+
+/** Sugestões a partir do Claude: 'ask' ainda não perguntou; 'on' liga; 'off' desliga. */
+export type ClaudeScanMode = 'ask' | 'on' | 'off';
+
+export interface ClaudeScanState {
+  mode: ClaudeScanMode;
+  lastAt: string | null;
+  busy: boolean;
+}
+
 export const MAX_FACTS = 80;
 export const MAX_FACT_CHARS = 280;
 

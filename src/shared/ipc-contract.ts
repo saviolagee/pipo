@@ -4,7 +4,7 @@ import type { HolidayPrefs } from './holidays';
 import type { PipoImprovement } from './improve';
 import type { DraftInfo, Pipo, PipoLive, PipoMemoryRule, PipoModel, PipoPlaybook, PipoRun, PipoRunStep, PipoSummary, PipoTrigger, PipoVersion } from './pipos';
 import type { ActivityInfo, CheckResult, LocalModelConfig, OwnReport } from './decide';
-import type { StoreConfig, StoreItem, TeamFact } from './team';
+import type { ClaudeScanMode, ClaudeScanState, StoreConfig, StoreItem, TeamFact } from './team';
 import type { ActionInput, ActionPatch, Goal, GoalInput, GoalPatch } from './trail';
 import type {
   ActivityBlock,
@@ -209,6 +209,14 @@ export interface InvokeHandlers {
   'pipos:openBrowser': (id: number) => boolean;
   /** Chat geral da equipe (uma conversa só, criada na primeira vez). */
   'team:chat': () => { conversationId: number };
+  /** O id do chat geral, se já existe (sem criar). */
+  'team:id': () => number | null;
+  /** Atividades passadas para um Pipo: {id da atividade: @nome}. */
+  'team:delegations': () => Record<string, string>;
+  /** Sugestões a partir do Claude (ler os pedidos ao Claude Code uma vez por dia). */
+  'team:scanState': () => ClaudeScanState;
+  'team:setScan': (mode: ClaudeScanMode) => ClaudeScanState;
+  'team:scanNow': () => ClaudeScanState;
   /** Memória da equipe: o que todos os Pipos sabem sobre o usuário e o negócio. */
   'team:facts': () => TeamFact[];
   'team:addFact': (text: string) => TeamFact[];

@@ -115,6 +115,18 @@ export const COMMANDS: SlashCommand[] = [
     },
   },
   {
+    name: 'sugestoes',
+    usage: '/sugestoes',
+    hint: t.team.cmdIdeas,
+    run: async () => {
+      const { conversationId } = await api.invoke('team:chat');
+      useUi.getState().setTab('chat');
+      await useChat.getState().openConversation(conversationId);
+      toast(t.team.claudeIdeas.busy);
+      await api.invoke('team:scanNow');
+    },
+  },
+  {
     name: 'excluirpipo',
     usage: '/excluirpipo nome',
     hint: t.team.cmdDelete,

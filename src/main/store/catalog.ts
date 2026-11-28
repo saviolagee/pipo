@@ -21,6 +21,8 @@ export interface StoreDef {
    * "agenda" vira o horário de rodar; o resto vai para data/config.json, que os scripts leem.
    */
   fields: StoreField[];
+  /** Campos que dá para mudar só numa execução (o pedido "hoje 10 empresas de SP" vira ajuste). */
+  adjustable: string[];
   /** Arquivos copiados para a pasta do Pipo (scripts/…). */
   files: Record<string, string>;
   playbook: PipoPlaybook;

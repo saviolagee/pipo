@@ -340,6 +340,19 @@ describe('Prospector de decisores', () => {
     expect(sent).toHaveLength(2);
   }, 120_000);
 
+  it('o pedido do chat chega aos passos e os ajustes valem só naquela execução', async () => {
+    const { p, data } = install();
+    const sim: Sim = { prompts: {}, confirms: 0, notes: [], round: 1 };
+    const v = repo.activePlaybook(p.id)!;
+    const r = await execute({ pipo: p, version: 1, dryRun: true, trigger: 'chat', playbook: v.playbook, input: { pedido: 'só empresas de São Paulo', orientacao: 'priorize indústria', ajustes: { leadsPorRodada: '3' } } }, deps(sim));
+    expect(r.status).toBe('done');
+    expect(sim.prompts.planejar).toContain('Pedido desta rodada (vale acima da busca padrão, se houver): só empresas de São Paulo priorize indústria');
+    expect(sim.prompts.empresas).toContain('No máximo 3 empresas');
+    expect(sim.prompts.empresas).toContain('- Pedido: só empresas de São Paulo');
+    // A configuração salva não muda.
+    expect(JSON.parse(readFileSync(data('config.json'), 'utf8')).leadsPorRodada).toBe(8);
+  }, 60_000);
+
   it('sem configuração, explica o que falta em vez de rodar', async () => {
     const { p, data } = install();
     writeFileSync(data('config.json'), JSON.stringify({ busca: '', oferta: '', remetente: '' }));

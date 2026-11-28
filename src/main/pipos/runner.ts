@@ -74,6 +74,23 @@ export function pipoSystemPrompt(pipo: Pipo, rules: string[], json: boolean): st
     .join('\n');
 }
 
+/** O que o usuário pediu para esta execução, para os passos de IA (vazio quando não pediu nada). */
+export function briefing(input: unknown): string {
+  if (!input || typeof input !== 'object') return '';
+  const i = input as { pedido?: unknown; orientacao?: unknown };
+  const pedido = typeof i.pedido === 'string' ? i.pedido.trim() : '';
+  const orientacao = typeof i.orientacao === 'string' ? i.orientacao.trim() : '';
+  if (!pedido && !orientacao) return '';
+  return [
+    'Para esta execução, o usuário pediu:',
+    pedido && `- Pedido: ${pedido}`,
+    orientacao && `- Orientação: ${orientacao}`,
+    'Siga isso no que couber neste passo, sem mudar o formato de resposta pedido acima.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export function parseAgentJson(text: string): unknown {
   const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   try {
@@ -290,6 +307,9 @@ export async function execute(req: RunRequest, deps: RunnerDeps, onStart: (runId
 
   const runAgent = async (step: AgentStep): Promise<unknown> => {
     let prompt = renderText(step.prompt, ctx);
+    // O pedido da execução (chat ou chat geral) chega a todo passo de IA que não o usa por conta própria.
+    const brief = briefing(input);
+    if (brief && !/entrada\.(pedido|orientacao)/.test(step.prompt)) prompt += `\n\n${brief}`;
     if (step.askPipo) {
       const answer = await deps.askPipo({ from: pipo, slug: step.askPipo, question: prompt, signal: ac.signal, onUsage });
       prompt += `\n\nO Pipo @${step.askPipo} respondeu:\n${answer}`;

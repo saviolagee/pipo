@@ -1,5 +1,6 @@
-// Conversa com um Pipo colorido (Fase 20): o chat de sempre, na cor e com a personalidade dele.
-// Ele explica o plano, mostra execuções, roda quando pedem e aprende regras; o plano só muda pelo /editarpipo.
+// Conversa com um Pipo colorido: o chat de sempre, na cor e com a personalidade dele. Ele tem um plano
+// fixo, mas lê o pedido e escolhe: rodar o plano adaptado, fazer na hora com as ferramentas dele ou
+// mudar a si mesmo (plano, horário, configuração, regras) direto pelo chat.
 import { describePlaybook } from '@shared/plan-check';
 import { CHAT_PRINCIPLES } from '@shared/pipo-principles';
 import { PIPO_COLORS } from '@shared/pipos';
@@ -12,10 +13,11 @@ import { handle } from '../ipc';
 import { registerTools, type ToolCtx } from '../mcp/tools';
 import { builderHooks } from './builder-tools';
 import { inputFiles } from '../files/for-agent';
-import { startRun } from './deps';
 import { pipesChanged } from './ipc';
 import { activePlaybook, addMemory, deleteMemory, getPipo, getRun, listMemory, listRuns, runSteps } from './repo';
+import { adjustmentsFor, configText } from '../store';
 import { factsText } from '../team/facts';
+import { startTracked } from '../team/chat';
 import { nextRunAt, scheduleLabel } from './triggers';
 
 const convKey = (pipoId: number): string => `pipo:conv:${pipoId}`;
@@ -56,16 +58,22 @@ function buildPipoPrompt(pipoId: number): string {
     `Missão: ${p.personality.mission || '—'}. Tom: ${p.personality.tone || 'direto e simpático'}. Você nunca: ${p.personality.never.join('; ') || '—'}.`,
     rules.length ? `Regras que você aprendeu (siga sempre):\n${rules.map((r) => `- ${r}`).join('\n')}` : 'Ainda não aprendeu regras específicas.',
     v ? `Seu plano de execução fixo (v${v.version}):\n${describePlaybook(v.playbook).map((s) => `${s.title} — ${s.detail}`).join('\n')}` : 'Você ainda não tem um plano contratado.',
+    configText(pipoId),
     `Quando roda: ${scheduleLabel(pipoId) ?? 'só quando pedem'}${nextRunAt(pipoId) ? ` (próxima: ${new Date(nextRunAt(pipoId) as string).toLocaleString('pt-BR')})` : ''}${p.paused ? ' — PAUSADO' : ''}.`,
     last.length ? `Últimas execuções: ${last.map((r) => `#${r.id} ${r.status} — ${r.summary ?? r.error ?? ''}`).join(' | ')}` : 'Ainda não rodou de verdade.',
     factsText(),
-    'Fale em português do Brasil, curto (o chat é pequeno), na primeira pessoa. Sem markdown pesado.',
+    'Fale em português do Brasil, curto (o chat é pequeno), na primeira pessoa. Sem markdown pesado. Não narre o que vai fazer: chame as ferramentas e responda no fim.',
     CHAT_PRINCIPLES,
+    `COMO VOCÊ TRABALHA: você tem um plano fixo, mas pensa antes de agir. Leia o pedido, descubra o que ${user} quer no fim e escolha o caminho:
+a) É o trabalho do seu plano, do jeito de sempre ou com uma variação ("só empresas de SP", "10 hoje", "foca em controller", "manda mais curto"): chame run_me com request (o pedido em uma frase), guidance (como adaptar ESTA execução: vai para os passos de IA do plano) e, se você veio da loja, adjustments com os campos que mudam só desta vez. "Testa", "ensaia" ou "sem enviar" = dry_run.
+b) Algo da sua área que não precisa do plano inteiro (pesquisar, comparar, resumir, escrever um rascunho, ler um arquivo, explicar um resultado): faça você mesmo aqui com as ferramentas (web_search e web_read para a web, Read para arquivos, my_runs e run_detail para os seus resultados) e responda com o resultado pronto.
+c) Mudança que vale daqui para frente ("a partir de agora", "sempre", "muda", "não faz mais", "aumenta para"): mude na hora, sem mandar para outro lugar. Horário: set_schedule. Configuração da loja: set_config. Comportamento e preferências curtas ("nunca escreva para concorrentes"): remember. Passos, textos dos passos de IA, limites e métricas: plan_details e depois change_plan (o usuário aprova num card; mudança de estrutura é ensaiada sozinha). Nome, tom, cor e modelo: update_persona. Pausar ou retomar: set_paused. Só sugira "/editarpipo ${p.slug}" para refazer você do zero.
+d) Pergunta sobre o que você fez ou por que falhou: my_runs e run_detail. Nunca invente números nem resultados.
+e) Fora da sua área: diga quem da equipe faz (@nome) ou que o Pipo branco resolve; se ninguém faz, sugira criar um Pipo.
+Pedido ambíguo: escolha a interpretação mais provável, faça e diga em uma linha o que você assumiu. Só pergunte antes quando errar custaria caro (enviar algo para pessoas de fora, apagar, gastar).
+Atividade do usuário (aparece como "atividade #id"): faça o trabalho dela; se for pelo plano, passe task_id no run_me (ela é marcada como feita quando a execução terminar bem); se fizer aqui, marque com complete_task quando terminar.`,
     'Se o usuário contar algo sobre ele ou o negócio que serve para a equipe inteira (não só para o seu trabalho), guarde com remember_fact.',
-    'Use my_runs e run_detail para responder sobre execuções (por que falhou, o que foi enviado). Nunca invente números.',
     'Você recebe vídeos, imagens e documentos pelo chat: imagem você abre com Read; vídeo vem com uma descrição (quadros e fala). Para trabalhar neles com o seu plano, chame run_me com files.',
-    'Se pedirem para rodar, chame run_me. Se o usuário corrigir algo que vale para sempre ("não manda pra concorrente X"), chame remember com a regra curta.',
-    `Você NÃO muda o próprio plano. Se pedirem mudança de passos, limites ou horário, explique e sugira "/editarpipo ${p.slug}".`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -124,22 +132,26 @@ export function registerPipoChat(): void {
       name: 'run_me',
       modes: ['pipo'],
       description:
-        'Roda o seu plano agora (ou em modo seco, sem efeitos fora da máquina). Se o usuário mandou arquivos (vídeo, imagem, documento) para você trabalhar, passe os caminhos em files: o plano recebe em {{entrada.arquivos}} e o pedido em {{entrada.pedido}}.',
+        'Roda o seu plano agora (ou em modo seco, sem efeitos fora da máquina), adaptado ao pedido: request e guidance chegam aos passos de IA do plano ({{entrada.pedido}}, {{entrada.orientacao}}); adjustments muda campos da configuração só nesta execução (Pipos da loja); files manda arquivos ({{entrada.arquivos}}); task_id liga a uma atividade do usuário, marcada como feita quando a execução terminar bem.',
       inputSchema: {
         type: 'object',
         properties: {
           dry_run: { type: 'boolean' },
           files: { type: 'array', items: { type: 'string' }, description: 'Caminhos dos arquivos anexados nesta conversa.' },
-          request: { type: 'string', description: 'O que o usuário pediu para fazer com eles, em uma frase.' },
+          request: { type: 'string', description: 'O que o usuário pediu, em uma frase.' },
+          guidance: { type: 'string', description: 'Como adaptar esta execução (ex.: "só empresas de SP, no máximo 10, tom mais informal").' },
+          adjustments: { type: 'object', description: 'Pipos da loja: {campo: valor} só para esta execução.' },
+          task_id: { type: 'number', description: 'Atividade do usuário que esta execução resolve.' },
         },
       },
       run: async (a, ctx) => {
         const p = pipoOf(ctx);
         const files = Array.isArray(a.files) ? await inputFiles(a.files.map(String)) : [];
-        const request = typeof a.request === 'string' && a.request.trim() ? a.request.trim() : null;
-        const input = files.length || request ? { pedido: request, arquivos: files } : undefined;
-        const runId = await startRun(p.id, { dryRun: a.dry_run === true, trigger: 'chat', input });
-        return { comecou: !!runId, execucao: runId };
+        const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+        const ajustes = adjustmentsFor(p.id, a.adjustments);
+        const taskId = Number(a.task_id) > 0 ? Number(a.task_id) : (ctx.taskId ?? null);
+        const r = await startTracked(p, { dryRun: a.dry_run === true, request: text(a.request), guidance: text(a.guidance), files, ajustes, taskId, team: ctx.origin === 'team' });
+        return { comecou: r.execucao !== null || r.na_fila === true, execucao: r.execucao, na_fila: r.na_fila || undefined, aviso: ctx.origin === 'team' ? 'o resultado aparece no chat geral quando terminar' : 'o resumo aparece quando terminar' };
       },
     },
     {

@@ -21,19 +21,20 @@ vi.mock('electron', () => ({
   powerMonitor: {},
   session: {},
 }));
-// O Pipo colorido "responde" sem chamar o modelo de verdade.
-const asked: Array<{ system: string; prompt: string }> = [];
+// O Pipo colorido "responde" (com as ferramentas dele) sem chamar o modelo de verdade.
+const turns: Array<{ pipoId: number; prompt: string; origin?: string | null; taskId?: number | null; conversationId: number | null }> = [];
 vi.mock('../src/main/agent/service', async (original) => ({
   ...(await original<typeof import('../src/main/agent/service')>()),
-  runRaw: async (o: { system: string; prompt: string }) => {
-    asked.push(o);
-    return 'Falhei ontem porque a chave do e-mail venceu.';
+  pipoTurn: async (o: (typeof turns)[number]) => {
+    turns.push(o);
+    return { text: 'Falhei ontem porque a chave do e-mail venceu. Já troquei o horário.', model: 'claude-sonnet-5-5' };
   },
 }));
 
 const { openDb } = await import('../src/main/db');
 const repo = await import('../src/main/pipos/repo');
-const { execute, runnerHooks } = await import('../src/main/pipos/runner');
+const { briefing, execute, runnerHooks } = await import('../src/main/pipos/runner');
+const { createTask, getTask } = await import('../src/main/db/repos/tasks');
 const { listMessages } = await import('../src/main/db/repos/conversations');
 const { promptHooks } = await import('../src/main/agent/service');
 const { callTool, toolDescriptors } = await import('../src/main/mcp/tools');
@@ -71,8 +72,23 @@ function hired(name: string, itens = 3): ReturnType<typeof repo.createPipo> {
 
 beforeEach(() => {
   openDb(':memory:');
-  asked.length = 0;
+  turns.length = 0;
+  runnerHooks.finished.length = 0;
 });
+
+/** startRun de verdade, mas com dependências de teste (sem Claude e sem Electron). */
+async function fakeStartRun(): Promise<{ restore: () => void; calls: Array<{ dryRun?: boolean; input?: unknown }> }> {
+  const depsMod = await import('../src/main/pipos/deps');
+  const calls: Array<{ dryRun?: boolean; input?: unknown }> = [];
+  const spy = vi.spyOn(depsMod, 'startRun').mockImplementation(async (pipoId, opts) => {
+    calls.push(opts);
+    let id = 0;
+    void execute({ pipo: repo.getPipo(pipoId) as never, version: 1, dryRun: !!opts.dryRun, trigger: opts.trigger, input: opts.input, playbook: plan }, deps(), (runId) => (id = runId));
+    await new Promise((r) => setTimeout(r, 20));
+    return id;
+  });
+  return { restore: () => spy.mockRestore(), calls };
+}
 
 describe('memória da equipe', () => {
   it('guarda sem repetir, esquece pelo texto parecido e vira um bloco de prompt', () => {
@@ -148,25 +164,21 @@ describe('chat geral da equipe', () => {
     const p = hired('Prospector');
     // O banco de teste recomeça a cada caso; estes registros evitam repetir o número de uma execução anterior.
     for (let i = 0; i < 6; i++) repo.createRun(p.id, 1, 'ensaio', true, null, plan.steps);
-    // A execução real passa pelo executor de verdade, com dependências de teste.
-    const depsMod = await import('../src/main/pipos/deps');
-    const spy = vi.spyOn(depsMod, 'startRun').mockImplementation(async (pipoId, opts) => {
-      let id = 0;
-      void execute({ pipo: repo.getPipo(pipoId) as never, version: 1, dryRun: !!opts.dryRun, trigger: opts.trigger, input: opts.input, playbook: plan }, deps(), (runId) => (id = runId));
-      await new Promise((r) => setTimeout(r, 20));
-      return id;
-    });
-    const r = await chat.assignPipo({ pipo: p, request: 'Prospecta mais 10.', wait: true, waitMs: 20_000 });
-    spy.mockRestore();
+    const task = createTask({ title: 'Achar 10 empresas novas' });
+    const fake = await fakeStartRun();
+    const r = await chat.assignPipo({ pipo: p, request: 'Prospecta mais 10.', taskId: task.id, wait: true, waitMs: 20_000 });
+    fake.restore();
     expect(r.terminou).toBe(true);
     expect(r.status).toBe('done');
     expect(r.metricas).toEqual({ itens: 3 });
     expect(r.saidas).toContain('"pedido":"Prospecta mais 10."');
     expect(r.saidas).toContain('"contextoArquivo":true');
     const texts = listMessages(chat.teamConversation()).map((m) => `${m.author?.slug ?? 'pipo'}: ${m.text}`);
-    expect(texts).toContain('prospector: Peguei: Prospecta mais 10. Aviso aqui quando terminar.');
-    expect(texts.some((t) => t.startsWith('prospector: Terminei. 3 itens'))).toBe(true);
-    runnerHooks.finished.length = 0;
+    expect(texts).toContain('prospector: Peguei. Aviso aqui quando terminar.');
+    // A atividade ligada é marcada como feita quando a execução termina bem.
+    expect(texts.some((t) => t.startsWith('prospector: Terminei. 3 itens') && t.endsWith('Marquei a atividade "Achar 10 empresas novas" como feita.'))).toBe(true);
+    expect(getTask(task.id)?.status).toBe('done');
+    expect(chat.delegations()).toEqual({});
   });
 
   it('relata no chat só o que importa: pedido ali, falha ou resultado', () => {
@@ -181,37 +193,104 @@ describe('chat geral da equipe', () => {
     expect(texts).toContain('Não consegui terminar: Enviar: login recusado');
   });
 
-  it('ferramentas: o chat geral tem as do chat e as da equipe; o Pipo responde com o nome dele', async () => {
+  it('ferramentas: o chat geral tem as do chat e as da equipe; o Pipo age com as ferramentas dele e responde com o nome dele', async () => {
     registerTeam();
     const names = (mode: 'chat' | 'team' | 'pipo'): string[] => toolDescriptors({ mode, conversationId: 1 }).map((t) => t.name);
-    for (const n of ['get_context', 'create_task', 'remember_fact', 'ask_pipo', 'assign_pipo', 'team_status', 'delete_pipo']) expect(names('team')).toContain(n);
+    for (const n of ['get_context', 'create_task', 'remember_fact', 'talk_to_pipo', 'assign_pipo', 'team_status', 'delete_pipo', 'suggest_from_claude']) expect(names('team')).toContain(n);
+    expect(names('chat')).toContain('talk_to_pipo');
     expect(names('chat')).not.toContain('assign_pipo');
     expect(names('pipo')).toContain('remember_fact');
-    expect(names('pipo')).not.toContain('ask_pipo');
+    expect(names('pipo')).not.toContain('talk_to_pipo');
 
     const conv = chat.teamConversation();
     expect(promptHooks.modeFor?.(conv)).toEqual({ mode: 'team' });
     expect(promptHooks.modeFor?.(conv + 50)).toBeNull();
 
     const p = hired('Prospector');
-    const run = repo.createRun(p.id, 1, 'schedule', false, null, plan.steps);
-    repo.setStep(run.id, 'contar', { status: 'failed', error: '535 login recusado' });
-    repo.finishRun(run.id, 'failed', { error: 'Contar: 535 login recusado' });
-    facts.addFact('Atendo indústrias');
-    const out = await callTool('ask_pipo', { slug: '@prospector', message: 'Por que falhou ontem?' }, { mode: 'team', conversationId: conv });
+    const task = createTask({ title: 'Pesquisar fornecedores de embalagem', notes: 'só de SP' });
+    const out = await callTool('talk_to_pipo', { slug: '@prospector', message: 'Por que falhou ontem? E muda o horário para 10h.', task_id: task.id }, { mode: 'team', conversationId: conv });
     expect(out.isError).toBe(false);
     expect(JSON.parse(out.text).resposta).toContain('a chave do e-mail venceu');
-    expect(asked[0].system).toContain('o passo que quebrou foi "Contar": 535 login recusado');
-    expect(asked[0].system).toContain('Atendo indústrias');
-    expect(asked[0].prompt).toContain('Por que falhou ontem?');
-    expect(listMessages(conv).at(-1)?.author?.slug).toBe('prospector');
+    // O Pipo recebe o pedido, a atividade e a conversa recente, e age como ele mesmo no chat geral.
+    expect(turns[0]).toMatchObject({ pipoId: p.id, origin: 'team', taskId: task.id, conversationId: conv });
+    expect(turns[0].prompt).toContain('Por que falhou ontem? E muda o horário para 10h.');
+    expect(turns[0].prompt).toContain('(atividade #' + task.id + ': "Pesquisar fornecedores de embalagem" — notas: só de SP)');
+    expect(listMessages(conv).at(-1)).toMatchObject({ author: { slug: 'prospector' }, model: 'claude-sonnet-5-5' });
+    expect(chat.delegations()).toEqual({ [String(task.id)]: 'prospector' });
 
     const fact = await callTool('remember_fact', { fact: 'O ticket médio é R$ 12 mil' }, { mode: 'pipo', conversationId: null, pipoId: p.id });
     expect(fact.isError).toBe(false);
     expect(facts.listFacts().at(-1)).toMatchObject({ text: 'O ticket médio é R$ 12 mil', source: '@prospector' });
-    expect((await callTool('ask_pipo', { slug: 'ninguem', message: 'oi' }, { mode: 'team', conversationId: conv })).isError).toBe(true);
-    expect((await callTool('ask_pipo', { slug: 'prospector', message: 'oi' }, { mode: 'chat', conversationId: 1 })).isError).toBe(true);
-    runnerHooks.finished.length = 0;
+    // A atividade que foi passada para ele, ele marca como feita sem pedir confirmação.
+    const done = await callTool('complete_task', { id: task.id }, { mode: 'pipo', conversationId: conv, pipoId: p.id, origin: 'team', taskId: task.id });
+    expect(done.isError).toBe(false);
+    expect(getTask(task.id)?.status).toBe('done');
+    expect((await callTool('talk_to_pipo', { slug: 'ninguem', message: 'oi' }, { mode: 'team', conversationId: conv })).isError).toBe(true);
+    expect((await callTool('talk_to_pipo', { slug: 'prospector', message: 'oi', task_id: 9999 }, { mode: 'team', conversationId: conv })).isError).toBe(true);
+    expect((await callTool('talk_to_pipo', { slug: 'prospector', message: 'oi' }, { mode: 'pipo', conversationId: 1, pipoId: p.id })).isError).toBe(true);
+  });
+
+  it('"@nome …" no chat geral vai direto para aquele Pipo', () => {
+    const p = hired('Prospector');
+    hired('Redator');
+    const conv = chat.teamConversation();
+    const s1 = chat.speakerFor(conv, '@prospector só empresas de SP hoje');
+    expect(s1).toMatchObject({ pipoId: p.id, author: { slug: 'prospector' }, taskId: null });
+    expect(s1?.prompt).toContain('Mensagem de o usuário para você: só empresas de SP hoje');
+    const s2 = chat.speakerFor(conv, '@prospector cuida desta atividade: ligar para a Acme (atividade #41)');
+    expect(s2?.taskId).toBe(41);
+    // Mais de um Pipo, Pipo que não existe, outra conversa ou sem @: quem responde é o Pipo branco.
+    expect(chat.speakerFor(conv, '@prospector e @redator, o que acham?')).toBeNull();
+    expect(chat.speakerFor(conv, '@ninguem oi')).toBeNull();
+    expect(chat.speakerFor(conv + 9, '@prospector oi')).toBeNull();
+    expect(chat.speakerFor(conv, 'oi equipe')).toBeNull();
+    expect(chat.taskRef('feito (atividade #7)')).toBe(7);
+  });
+
+  it('"@nome roda" e "@nome ensaia" começam na hora, sem esperar o modelo', async () => {
+    registerTeam();
+    const p = hired('Prospector');
+    for (let i = 0; i < 3; i++) repo.createRun(p.id, 1, 'ensaio', true, null, plan.steps);
+    const conv = chat.teamConversation();
+    const fake = await fakeStartRun();
+    expect(await chat.quickReply(conv, '@prospector roda')).toBe(true);
+    expect(await chat.quickReply(conv, '@prospector ensaia agora')).toBe(true);
+    expect(await chat.quickReply(conv, '@prospector roda só de SP')).toBe(false);
+    expect(await chat.quickReply(conv + 3, '@prospector roda')).toBe(false);
+    await new Promise((r) => setTimeout(r, 1500));
+    fake.restore();
+    expect(fake.calls.map((c) => !!c.dryRun)).toEqual([false, true]);
+    const texts = listMessages(conv).map((m) => `${m.author?.slug ?? 'pipo'}: ${m.text}`);
+    expect(texts).toContain('prospector: Começando agora. Aviso aqui quando terminar.');
+    expect(texts).toContain('prospector: Ensaiando agora (modo seco, nada sai da máquina). Aviso aqui quando terminar.');
+    expect(texts.some((t) => t.startsWith('prospector: Ensaio terminado (nada saiu da máquina).'))).toBe(true);
+  });
+});
+
+describe('o pedido chega ao plano', () => {
+  it('pedido e orientação entram em todo passo de IA que não os usa por conta própria', async () => {
+    expect(briefing(null)).toBe('');
+    expect(briefing({ pedido: '  ', arquivos: [] })).toBe('');
+    expect(briefing({ pedido: 'Prospecta 10', orientacao: 'só empresas de SP' })).toContain('- Orientação: só empresas de SP');
+    const p = repo.createPipo({ name: 'Redator', color: 'blue', personality: { mission: 'Escrevo', tone: 'leve', never: [] } });
+    const prompts: string[] = [];
+    const d = deps();
+    d.agent = async (o) => {
+      prompts.push(o.prompt);
+      return 'texto';
+    };
+    const playbook: PipoPlaybook = {
+      steps: [
+        { kind: 'agent', key: 'escrever', title: 'Escrever', prompt: 'Escreva um post.' },
+        { kind: 'agent', key: 'revisar', title: 'Revisar', prompt: 'Revise pensando em: {{entrada.pedido}}' },
+      ],
+      metrics: [],
+      limits: { maxRunMinutes: 5, window: null },
+    };
+    await execute({ pipo: p, version: 1, dryRun: true, trigger: 'chat', playbook, input: { pedido: 'post sobre o lançamento', orientacao: 'tom mais informal' } }, d);
+    expect(prompts[0]).toContain('Para esta execução, o usuário pediu:\n- Pedido: post sobre o lançamento\n- Orientação: tom mais informal');
+    expect(prompts[1]).toContain('Revise pensando em: post sobre o lançamento');
+    expect(prompts[1]).not.toContain('Para esta execução');
   });
 });
 

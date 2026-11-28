@@ -52,7 +52,7 @@ function fieldsOf(a: Args): Array<{ ref: string; value: string }> {
 export const webTools: ToolDef[] = [
   {
     name: 'web_search',
-    modes: ['chat', 'builder'],
+    modes: ['chat', 'builder', 'pipo'],
     description: 'Pesquisa na web e devolve até 8 resultados (título, endereço e trecho). Depois abra o que interessa com web_open.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
     run: async (a) => {
@@ -64,7 +64,7 @@ export const webTools: ToolDef[] = [
   },
   {
     name: 'web_open',
-    modes: ['chat', 'builder'],
+    modes: ['chat', 'builder', 'pipo'],
     description:
       'Abre uma página e devolve o texto e os elementos clicáveis numerados. Endereços que o usuário citou, ou que vieram de uma busca ou de uma página já aberta, abrem direto; outros pedem confirmação ao usuário.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
@@ -82,7 +82,7 @@ export const webTools: ToolDef[] = [
   },
   {
     name: 'web_read',
-    modes: ['chat', 'builder'],
+    modes: ['chat', 'builder', 'pipo'],
     description: 'Relê a página aberta (texto e elementos numerados). offset continua o texto de onde parou (veja more_text_from).',
     inputSchema: { type: 'object', properties: { offset: { type: 'number' } } },
     run: async (a) => {

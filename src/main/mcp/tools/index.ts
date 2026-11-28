@@ -26,8 +26,12 @@ export interface ToolCtx {
   conversationId: number | null;
   /** Rascunho do /criarpipo ligado a esta conversa. */
   draftId?: number | null;
-  /** Pipo colorido dono da conversa. */
+  /** Pipo colorido dono da conversa (ou que está falando no chat geral). */
   pipoId?: number | null;
+  /** 'team': o Pipo colorido está falando no chat geral (o que ele rodar é relatado lá). */
+  origin?: 'team' | null;
+  /** Atividade do usuário que foi passada para este Pipo (marca como feita quando ele termina). */
+  taskId?: number | null;
 }
 
 type Args = Record<string, unknown>;
@@ -251,7 +255,8 @@ const TOOLS: ToolDef[] = [
     name: 'complete_task',
     description: 'Marca uma tarefa como concluída.',
     inputSchema: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] },
-    confirm: (a) => ({ subject: `Concluir: ${requireTask(a.id).title}` }),
+    // A atividade que o usuário passou para este Pipo ele marca sozinho quando termina.
+    confirm: (a, ctx) => (ctx.taskId && requireTask(a.id).id === ctx.taskId ? null : { subject: `Concluir: ${requireTask(a.id).title}` }),
     run: (a) => {
       const t = completeTask(requireTask(a.id).id, true);
       tasksChanged();

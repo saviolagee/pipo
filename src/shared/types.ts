@@ -349,6 +349,8 @@ export interface ChatMessage {
   model?: string | null;
   /** Pipo colorido que escreveu (chat geral). Sem autor, a fala é do Pipo branco. */
   author?: import('./team').MessageAuthor | null;
+  /** Botões de atalho embaixo da mensagem (ex.: sugestões para a equipe). */
+  actions?: import('./team').MessageAction[] | null;
 }
 
 export interface Conversation {
@@ -359,7 +361,8 @@ export interface Conversation {
 }
 
 export type AgentEvent =
-  | { type: 'start'; conversationId: number }
+  /** `author`: um Pipo colorido está respondendo no chat geral (o texto aparece na cor dele). */
+  | { type: 'start'; conversationId: number; author?: import('./team').MessageAuthor | null }
   | { type: 'delta'; conversationId: number; text: string }
   | { type: 'tool'; conversationId: number; name: string }
   | { type: 'done'; conversationId: number; text: string; model: string | null }

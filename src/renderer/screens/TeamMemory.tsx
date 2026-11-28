@@ -1,13 +1,50 @@
 // "O que a equipe sabe": fatos sobre o usuário e o negócio que o Pipo branco e todos os coloridos
 // usam. Eles aprendem no chat (remember_fact); aqui dá para ver, escrever e apagar.
 import { useEffect, useState } from 'react';
-import type { TeamFact } from '@shared/team';
-import { usePinOnFocus } from '../components/Form';
+import type { ClaudeScanState, TeamFact } from '@shared/team';
+import { Button } from '../components/Button';
+import { usePinOnFocus, YesNo } from '../components/Form';
 import { IconChevron, IconX } from '../components/Icons';
 import { t } from '../i18n/pt-BR';
 import { api } from '../lib/api';
 
 const tt = t.team;
+
+/** Ideias pelo seu Claude: liga e desliga a olhada diária nos pedidos ao Claude Code. */
+export function ClaudeIdeas(): React.JSX.Element | null {
+  const [s, setS] = useState<ClaudeScanState | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    void api.invoke('team:scanState').then(setS);
+  }, []);
+  if (!s) return null;
+  const on = s.mode === 'on';
+  const i = tt.claudeIdeas;
+  return (
+    <div className="mt-[8px] flex items-center gap-[10px] rounded-[12px] px-[10px] py-[8px]" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}>
+      <div className="min-w-0 flex-1">
+        <div className="text-[10.5px] font-medium uppercase tracking-[0.05em] text-fg-3">{i.title}</div>
+        <p className="text-[11px] leading-[1.4] text-fg-3">
+          {msg ?? (on ? i.on : i.off)}
+          {!msg && s.lastAt ? ` ${i.last(new Date(s.lastAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}` : ''}
+        </p>
+      </div>
+      <Button
+        size="sm"
+        disabled={s.busy}
+        onClick={async () => {
+          setS({ ...s, busy: true });
+          setMsg(i.busy);
+          setS(await api.invoke('team:scanNow'));
+          setMsg(i.done);
+        }}
+      >
+        {s.busy ? i.busy : i.now}
+      </Button>
+      <YesNo value={on} onChange={(v) => void api.invoke('team:setScan', v ? 'on' : 'off').then(setS)} />
+    </div>
+  );
+}
 
 export function TeamMemory(): React.JSX.Element {
   const [facts, setFacts] = useState<TeamFact[]>([]);

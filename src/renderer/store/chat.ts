@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { DraftInfo, PipoAccessory } from '@shared/pipos';
+import type { MessageAuthor } from '@shared/team';
 import type { AgentErrorCode, Attachment, ChatMessage } from '@shared/types';
 import { isCreatePipoIntent } from '@shared/intents';
 import { api } from '../lib/api';
@@ -23,6 +24,8 @@ interface ChatState {
   owner: { id: number; name: string; slug: string; color: string; accessory: PipoAccessory } | null;
   /** Esta conversa é o chat geral da equipe (cada fala tem o nome de quem escreveu). */
   team: boolean;
+  /** Pipo colorido que está respondendo agora no chat geral. */
+  speaker: MessageAuthor | null;
   /** Abre uma conversa existente (ex.: retomar um rascunho). */
   openConversation: (id: number) => Promise<void>;
   send: (text: string) => Promise<void>;
@@ -48,8 +51,9 @@ export const useChat = create<ChatState>((set, get) => ({
   draft: null,
   owner: null,
   team: false,
+  speaker: null,
   openConversation: async (id) => {
-    set({ conversationId: id, messages: await api.invoke('agent:messages', id), streaming: '', error: null, busy: false, tool: null, draft: await api.invoke('pipos:draftFor', id), owner: await api.invoke('pipos:chatOwner', id), team: (await api.invoke('team:chat')).conversationId === id });
+    set({ conversationId: id, messages: await api.invoke('agent:messages', id), streaming: '', error: null, busy: false, tool: null, draft: await api.invoke('pipos:draftFor', id), owner: await api.invoke('pipos:chatOwner', id), team: (await api.invoke('team:id')) === id, speaker: null });
   },
   send: async (text) => {
     const t = text.trim();
@@ -101,7 +105,7 @@ export const useChat = create<ChatState>((set, get) => ({
       useUi.setState({ agentBusy: false });
     }
   },
-  newConversation: () => set({ conversationId: null, messages: [], streaming: '', error: null, busy: false, tool: null, draft: null, owner: null, team: false }),
+  newConversation: () => set({ conversationId: null, messages: [], streaming: '', error: null, busy: false, tool: null, draft: null, owner: null, team: false, speaker: null }),
   addAttachments: (a) => set((s) => ({ pending: [...s.pending, ...a.filter((x) => !s.pending.some((p) => p.id === x.id))] })),
   removeAttachment: (id) => set((s) => ({ pending: s.pending.filter((p) => p.id !== id) })),
   reload: async () => {
@@ -123,7 +127,7 @@ export function bindAgentEvents(): () => void {
     if (s.conversationId !== null && e.conversationId !== s.conversationId && e.type !== 'start') return;
     switch (e.type) {
       case 'start':
-        useChat.setState({ conversationId: e.conversationId, busy: true, streaming: '', error: null });
+        useChat.setState({ conversationId: e.conversationId, busy: true, streaming: '', error: null, speaker: e.author ?? null });
         useUi.setState({ agentBusy: true });
         break;
       case 'delta':
@@ -134,7 +138,7 @@ export function bindAgentEvents(): () => void {
         useChat.setState({ tool: e.name, streaming: '' });
         break;
       case 'done':
-        useChat.setState({ busy: false, tool: null });
+        useChat.setState({ busy: false, tool: null, speaker: null });
         useUi.setState({ agentBusy: false });
         useUi.getState().react('happy', 1200);
         void useChat
@@ -143,7 +147,7 @@ export function bindAgentEvents(): () => void {
           .then(() => useChat.setState({ streaming: '' }));
         break;
       case 'error':
-        useChat.setState({ busy: false, tool: null, streaming: '', error: { code: e.code, message: e.message } });
+        useChat.setState({ busy: false, tool: null, streaming: '', speaker: null, error: { code: e.code, message: e.message } });
         useUi.setState({ agentBusy: false });
         useUi.getState().react('sad', 3000);
         play('alert');

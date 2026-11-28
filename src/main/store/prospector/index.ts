@@ -39,6 +39,7 @@ Responda em JSON: {"classes":[{"id": <id>, "classe": "...", "resumo": "uma frase
       json: true,
       prompt: `Você planeja a rodada de prospecção de hoje.
 O que o usuário procura: ${cfg}.busca}}
+Pedido desta rodada (vale acima da busca padrão, se houver): {{entrada.pedido | default:nenhum}} {{entrada.orientacao | default:}}
 Empresas que já estão na base (não repita): {{passos.estado.saida.empresasConhecidas | json}}
 
 1) Monte de 4 a 6 buscas diferentes para um buscador da web que tragam EMPRESAS que batem com o pedido, de preferência com evidência recente (página de vagas, notícia, post). Varie os termos, os cargos e as fontes (ex.: site:linkedin.com/jobs, site:gupy.io, site:vagas.com.br, "trabalhe conosco", notícias) e fuja das empresas que já estão na base. Cada busca tem de 3 a 9 palavras.
@@ -155,6 +156,7 @@ export const PROSPECTOR: StoreDef = {
     { key: 'leadsPorRodada', label: 'Empresas novas por rodada', kind: 'number', initial: '8' },
     { key: 'agenda', label: 'Quando rodar', kind: 'text', initial: 'de segunda a sexta às 9h', help: 'Deixe vazio para rodar só quando você pedir.' },
   ],
+  adjustable: ['busca', 'decisores', 'oferta', 'leadsPorRodada', 'limiteDia'],
   files: {
     'scripts/lib.js': lib,
     'scripts/smtp.js': smtp,
