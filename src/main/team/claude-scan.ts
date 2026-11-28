@@ -3,7 +3,7 @@
 // e sugere trabalho para a equipe, com botões para passar ao Pipo certo ou criar um Pipo novo.
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ClaudeScanMode, ClaudeScanState, MessageAction } from '@shared/team';
 import { emit } from '../bus';
@@ -42,7 +42,8 @@ export function cleanPrompt(raw: string): string | null {
   return t.length > 400 ? `${t.slice(0, 399)}…` : t;
 }
 
-const projectOf = (cwd: unknown): string => basename(String(cwd ?? '').replace(/[\\/]+$/, '')) || '—';
+/** Nome da pasta do projeto, com caminho do Windows ou não (o basename do Linux não separa "\"). */
+const projectOf = (cwd: unknown): string => String(cwd ?? '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '—';
 
 async function readTranscript(file: string, since: number, out: ClaudePrompt[]): Promise<void> {
   const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
